@@ -1,0 +1,61 @@
+
+Vagrant.configure("2") do |config|
+
+  config.vm.synced_folder ".", "app"
+
+  config.vm.box = "ubuntu/focal64"  
+  config.vm.boot_timeout = 6000
+  config.ssh.forward_agent = true
+  config.vm.provider "virtualbox" do |vb|
+    vb.memory = "2048"  
+  end
+   
+  config.vm.define "manager01", primary: true do |manager|
+    manager.vm.hostname = "manager01"
+    manager.vm.network "private_network", ip: "192.168.56.50"
+    manager.vm.network "forwarded_port", guest: 3000, host: 3000 # graphana 
+    manager.vm.network "forwarded_port", guest: 3100, host: 3100 # loki
+    manager.vm.network "forwarded_port", guest: 8080, host: 8080 # cadvisor
+    manager.vm.network "forwarded_port", guest: 8081, host: 8081 # session
+    manager.vm.network "forwarded_port", guest: 8087, host: 8087 # gateway
+    manager.vm.network "forwarded_port", guest: 9090, host: 9090 # prometheus
+    manager.vm.network "forwarded_port", guest: 9093, host: 9093 # alert
+    manager.vm.network "forwarded_port", guest: 9100, host: 9100 # node-exporter
+    manager.vm.network "forwarded_port", guest: 9115, host: 9115 # blackbox
+    manager.vm.network "forwarded_port", guest: 9443, host: 9443 # portainer
+    manager.vm.network "forwarded_port", guest: 15692, host: 15692 # rabbit
+    manager.vm.provision "shell", inline: <<-SHELL
+      sudo apt update
+      sudo apt install -y docker.io docker-compose
+      sudo usermod -aG docker vagrant
+      
+      docker swarm init --advertise-addr 192.168.56.50
+      
+      docker swarm join-token -q worker > /vagrant/worker_token.txt
+      
+      docker network create --driver overlay --attachable monitoring
+    SHELL
+   end 
+  end
+
+  [1, 2].each do |i|
+    config.vm.define "worker0#{i}" do |worker|
+      worker.vm.hostname = "worker0#{i}"
+      worker.vm.network "private_network", ip: "192.168.56.5#{i}"
+
+      worker.vm.provision "shell", inline: <<-SHELL
+        sudo apt update
+        sudo apt install -y docker.io
+        sudo usermod -aG docker vagrant
+        
+        while [ ! -f /vagrant/worker_token.txt ]; do
+          echo "Waiting for manager to create token..."
+          sleep 5
+        done
+
+        TOKEN=$(cat /vagrant/worker_token.txt)
+        docker swarm join --token $TOKEN 192.168.56.50:2377
+      SHELL
+    end
+  end
+end

@@ -1,0 +1,100 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - "/etc/prometheus/alerts.yml"
+
+alerting:
+  alertmanagers:
+  - static_configs:
+      - targets:
+        - 'monitoring_alertmanager:9093'
+
+scrape_configs:
+  - job_name: 'gateway-service'
+    metrics_path: '/actuator/prometheus'
+    dns_sd_configs:
+      - names:
+          - 'tasks.app_gateway-service'
+        type: 'A'
+        port: 8087
+    relabel_configs:
+      - target_label: service
+        replacement: 'gateway'
+      - target_label: stack
+        replacement: 'app'
+      - target_label: application 
+        replacement: 'gateway-service'
+
+  - job_name: 'session-service'
+    metrics_path: '/actuator/prometheus'
+    dns_sd_configs:
+      - names:
+          - 'tasks.app_session-service'
+        type: 'A'
+        port: 8081
+    relabel_configs:
+      - target_label: service
+        replacement: 'auth'
+      - target_label: stack
+        replacement: 'app'
+      - target_label: application
+        replacement: 'session-service'
+
+  - job_name: 'booking-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['app_booking-service:8083']
+    relabel_configs:
+      - target_label: application
+        replacement: 'booking-service'
+      - target_label: stack
+        replacement: 'app'
+      - target_label: service
+        replacement: 'booking'
+
+  - job_name: 'report-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['app_report-service:8086']
+    relabel_configs:
+      - target_label: service
+        replacement: 'report'
+      - target_label: stack
+        replacement: 'app'
+      - target_label: application
+        replacement: 'report-service'
+
+  - job_name: 'rabbitmq'
+    static_configs:
+      - targets: ['app_rabbitmq:15692']
+
+  - job_name: 'node_exporter'
+    static_configs:
+      - targets: ['monitoring_node_exporter:9100']
+
+  - job_name: 'cadvisor'
+    static_configs:
+      - targets: ['monitoring_cadvisor:8080']
+
+  - job_name: 'loki'
+    static_configs:
+      - targets: ['monitoring_loki:3100']
+
+  - job_name: 'blackbox'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+        - http://gateway-service:8087/health
+        - http://database:5432
+        - https://www.google.com           
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: monitoring_blackbox_exporter:9115

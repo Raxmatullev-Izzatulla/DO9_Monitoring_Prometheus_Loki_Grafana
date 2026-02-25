@@ -1,0 +1,68 @@
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: 'smtp.gmail.com:587'
+  smtp_from: 'sinpaihub@gmail.com'
+  smtp_auth_username: 'sinpaihub@gmail.com'
+  smtp_auth_password: 'pskmlfsbzsdunpqk'
+  smtp_require_tls: true
+
+route:
+  group_by: ['alertname', 'cluster', 'service']
+  group_wait: 10s
+  group_interval: 10s
+  repeat_interval: 12h
+  receiver: 'critical-alerts'
+
+receivers:
+  - name: 'critical-alerts'
+    telegram_configs:
+      - bot_token: '8099078988:AAGwR0hEJF_Xs0fZU9dYQva4b52bQ8oO8FM'
+        chat_id: 5956852415
+        parse_mode: 'HTML'
+        message: |
+          <b>🚨 CRITICAL ALERT 🚨</b>
+          <b>{{ .GroupLabels.alertname }}</b>
+          
+          {{ range .Alerts }}
+          <b>Instance:</b> {{ .Labels.instance }}
+          <b>Problem:</b> {{ .Annotations.description }}
+          <b>Started:</b> {{ .StartsAt.Format "2006-01-02 15:04:05" }}
+          {{ end }}
+          
+          ⚠️ Требуется немедленное внимание!
+
+    email_configs:
+      - to: 'sinpaihub@gmail.com'
+        send_resolved: true
+        headers:
+          Subject: '🚨 CRITICAL: {{ .GroupLabels.alertname }}'
+          Priority: 'urgent'
+        html: |
+          <!DOCTYPE html>
+          <html>
+          <body style="font-family: Arial, sans-serif; background-color: #ffebee; padding: 20px;">
+            <div style="background-color: #c62828; color: white; padding: 20px; border-radius: 5px; margin-bottom: 20px;">
+              <h1 style="margin: 0;">🚨 CRITICAL ALERT</h1>
+              <h2 style="margin: 10px 0 0 0;">{{ .GroupLabels.alertname }}</h2>
+            </div>
+            {{ range .Alerts }}
+            <div style="background-color: white; padding: 20px; margin: 10px 0; border-radius: 5px; border-left: 5px solid #c62828;">
+              <p style="margin: 5px 0;"><strong>Instance:</strong> {{ .Labels.instance }}</p>
+              <p style="margin: 5px 0;"><strong>Job:</strong> {{ .Labels.job }}</p>
+              <p style="margin: 5px 0;"><strong>Description:</strong> {{ .Annotations.description }}</p>
+              <p style="margin: 5px 0;"><strong>Summary:</strong> {{ .Annotations.summary }}</p>
+              <p style="margin: 5px 0;"><strong>Started:</strong> {{ .StartsAt }}</p>
+            </div>
+            {{ end }}
+            <div style="background-color: #fff3e0; padding: 15px; border-radius: 5px; margin-top: 20px;">
+              <p style="margin: 0; color: #e65100;"><strong>⚠️ Требуется немедленное внимание!</strong></p>
+            </div>
+          </body>
+          </html>
+
+inhibit_rules:
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'cluster', 'service']

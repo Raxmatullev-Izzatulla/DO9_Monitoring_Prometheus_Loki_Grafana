@@ -1,0 +1,197 @@
+version: '3.8'
+
+services:
+  database:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_PASSWORD: "postgres"
+      POSTGRES_USER: "postgres"
+      POSTGRES_DB: "postgres"
+    volumes:
+      - db_data_final:/var/lib/postgresql/data
+      - /vagrant/database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - app-network
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    command: sh -c "rabbitmq-plugins enable rabbitmq_prometheus && rabbitmq-server"
+    networks:
+      - app-network
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  promtail:
+    image: grafana/promtail:latest
+    user: "0:0"
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ./promtail-config.yml:/etc/promtail/config.yml
+    command: -config.file=/etc/promtail/config.yml
+    networks:
+      - monitoring_network
+    deploy:
+      mode: global
+
+  session-service:
+    image: vilkasro/services-session:v2.0
+    ports:
+      - "8081:8081"
+    environment: &spring_env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/postgres
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: "postgres"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      RABBIT_MQ_HOST: rabbitmq
+      RABBIT_MQ_PORT: 5672
+      RABBIT_MQ_USER: guest
+      RABBIT_MQ_PASSWORD: guest
+      RABBIT_MQ_EXCHANGE: message-exchange
+      RABBIT_MQ_QUEUE: message-queue
+      RABBIT_MQ_ROUTING_KEY: message-routing-key
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "prometheus,health,info"
+      MANAGEMENT_ENDPOINT_PROMETHEUS_ENABLED: "true"
+      MANAGEMENT_METRICS_EXPORT_PROMETHEUS_ENABLED: "true"
+    networks:
+      - app-network
+      - monitoring_network
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  hotel-service:
+    image: vilkasro/services-hotel:v1.0
+    ports:
+      - "8082:8082"
+    environment:
+      <<: *spring_env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/hotels_db
+    networks:
+      - app-network
+      - monitoring_network
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  booking-service:
+    image: vilkasro/services-booking:v2.0
+    ports:
+      - "8083:8083"
+    environment:
+      <<: *spring_env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://app_database:5432/reservations_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: password
+      RABBIT_MQ_QUEUE_NAME: "bookingQueue"
+      SPRING_RABBITMQ_HOST: app_rabbitmq
+      HOTEL_SERVICE_HOST: app_hotel-service
+      HOTEL_SERVICE_PORT: 8082
+      PAYMENT_SERVICE_HOST: app_payment-service
+      PAYMENT_SERVICE_PORT: 8084
+      LOYALTY_SERVICE_HOST: app_loyalty-service
+      LOYALTY_SERVICE_PORT: 8085
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "*"
+      MANAGEMENT_ENDPOINT_PROMETHEUS_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: "always"
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
+    networks:
+      - app-network
+      - monitoring_network
+    deploy:
+      restart_policy:
+        condition: any
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8083/actuator/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  payment-service:
+    image: vilkasro/services-payment:v1.0
+    ports:
+      - "8084:8084"
+    environment:
+      <<: *spring_env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/payments_db
+    networks:
+      - app-network
+      - monitoring_network
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  loyalty-service:
+    image: vilkasro/services-loyalty:v1.0
+    ports:
+      - "8085:8085"
+    environment:
+      <<: *spring_env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://database:5432/balances_db
+    networks:
+      - app-network
+      - monitoring_network
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  report-service:
+    image: vilkasro/services-report:v2.0
+    ports:
+      - "8086:8086"
+    environment:
+      <<: *spring_env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://app_database:5432/statistics_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: password
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "*"
+      MANAGEMENT_ENDPOINT_PROMETHEUS_ENABLED: "true"
+    networks:
+      - monitoring_network
+    deploy:
+      restart_policy:
+        condition: any
+
+  gateway-service:
+    image: vilkasro/services-gateway:v2.0
+    ports:
+      - "8087:8087"
+    environment:
+      <<: *spring_env
+      SESSION_SERVICE_HOST: session-service
+      SESSION_SERVICE_PORT: 8081
+      HOTEL_SERVICE_HOST: hotel-service
+      HOTEL_SERVICE_PORT: 8082
+      BOOKING_SERVICE_HOST: booking-service
+      BOOKING_SERVICE_PORT: 8083
+      PAYMENT_SERVICE_HOST: payment-service
+      PAYMENT_SERVICE_PORT: 8084
+      LOYALTY_SERVICE_HOST: loyalty-service
+      LOYALTY_SERVICE_PORT: 8085
+      REPORT_SERVICE_HOST: report-service
+      REPORT_SERVICE_PORT: 8086
+    networks:
+      - app-network
+      - monitoring_network
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+networks:
+  app-network:
+    driver: overlay
+    attachable: true
+  monitoring_network:
+    external: true
+
+volumes:
+  db_data_final:
+    driver: local
